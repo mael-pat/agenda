@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1D1C1A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Agenda">
+<title>Agenda</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main id="app" aria-live="polite"></main>
+
+<div id="inkbar" class="inkbar" role="toolbar" aria-label="Herramientas de lápiz">
+  <button data-color="#EEE7DA" title="Marfil" style="--c:#EEE7DA"></button>
+  <button data-color="#C9A766" title="Oro" style="--c:#C9A766"></button>
+  <button data-color="#8E867A" title="Gris" style="--c:#8E867A"></button>
+  <button data-color="#C27A6E" title="Rubí" style="--c:#C27A6E"></button>
+  <button data-color="#8FA6B8" title="Azul" style="--c:#8FA6B8"></button>
+  <span class="sep"></span>
+  <button data-w="1.6" class="w" title="Fino"><i style="--s:3px"></i></button>
+  <button data-w="2.6" class="w" title="Medio"><i style="--s:5px"></i></button>
+  <button data-w="4.2" class="w" title="Grueso"><i style="--s:8px"></i></button>
+  <span class="sep"></span>
+  <button data-act="eraser" class="txt" title="Borrador">Borrar</button>
+  <button data-act="undo" class="txt" title="Deshacer">Deshacer</button>
+  <button data-act="done" class="txt gold" title="Volver al teclado">Listo</button>
+</div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

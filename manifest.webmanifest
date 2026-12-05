@@ -1,0 +1,17 @@
+{
+  "name": "Agenda Noir & Oro",
+  "short_name": "Agenda",
+  "description": "Agenda y diario personal con escritura a mano.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1D1C1A",
+  "theme_color": "#1D1C1A",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
