@@ -1,5 +1,5 @@
 import * as S from './store.js';
-import { InkArea, initToolbar } from './ink.js';
+import { initToolbar, mountSheet, unmountSheet, refreshSheet, applyPenFields, isDrawing, toast } from './ink.js';
 
 // ---------- fechas ----------
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -28,13 +28,14 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 // ---------- documentos ----------
 const blank = n => Array.from({ length: n }, () => ({ t: '', d: false }));
 const DEF = {
-  day: () => ({ allday: '', hours: {}, prios: blank(3), notes: '', ink: [] }),
-  journal: () => ({ mood: 0, energy: 0, best: '', grat: ['', '', ''], text: '', ink: [] }),
-  week: () => ({ days: ['', '', '', '', '', '', ''], tasks: blank(4), notes: '', ink: [] }),
-  habits: () => ({ names: ['', '', '', '', '', ''], marks: {} }),
-  reflect: () => ({ mood: 0, good: '', hard: '', grat: '', next: '' }),
-  year: () => ({ intent: '' }),
-  note: () => ({ title: '', text: '', ink: [], created: Date.now() }),
+  day: () => ({ allday: '', hours: {}, prios: blank(3), notes: '', ink: [], zones: {} }),
+  journal: () => ({ mood: 0, energy: 0, best: '', grat: ['', '', ''], text: '', ink: [], zones: {} }),
+  week: () => ({ days: ['', '', '', '', '', '', ''], tasks: blank(4), notes: '', ink: [], zones: {} }),
+  month: () => ({ zones: {} }),
+  habits: () => ({ names: ['', '', '', '', '', ''], marks: {}, zones: {} }),
+  reflect: () => ({ mood: 0, good: '', hard: '', grat: '', next: '', zones: {} }),
+  year: () => ({ intent: '', ink: [], zones: {} }),
+  note: () => ({ title: '', text: '', ink: [], zones: {}, created: Date.now() }),
 };
 const load = (key, type) => Object.assign(DEF[type](), S.get(key) || {});
 // Los cambios se agrupan 350 ms antes de guardarse; mientras tanto se copian al
@@ -72,19 +73,26 @@ function setPath(o, p, v) {
   const t = ks.reduce((a, k) => (a[k] ??= {}), o);
   t[last] = v;
 }
-const hasText = j => j && ((j.text || '').trim() || (j.best || '').trim() || (j.ink || []).length || j.mood);
+const hasInk = d => !!d && ((d.ink || []).length > 0 || Object.values(d.zones || {}).some(a => Array.isArray(a) && a.length));
+const hasText = j => j && ((j.text || '').trim() || (j.best || '').trim() || hasInk(j) || j.mood);
 
 // ---------- estado de la interfaz ----------
 const app = document.getElementById('app');
 let ctx = today();
-let inks = [];
 let deferredRender = false;
 
-function setPen(on) {
+function setPen(on, say) {
   document.body.classList.toggle('pen-mode', on);
-  localStorage.setItem('agenda.pen', on ? '1' : '0');
+  localStorage.setItem('agenda.pen2', on ? '1' : '0');
   const b = document.getElementById('modeBtn');
   if (b) b.innerHTML = on ? '✎ Lápiz' : 'Aa Teclado';
+  applyPenFields();
+  if (say) toast(on ? 'Lápiz: escribe en cualquier parte' : 'Teclado');
+}
+// Tinta en toda la vista: los trazos se guardan en el documento de la página.
+function sheet(key, doc) {
+  mountSheet(app, doc, () => save(key, doc));
+  applyPenFields();
 }
 
 // ---------- piezas comunes ----------
@@ -116,8 +124,8 @@ function header(o) {
 }
 const pill = (txt, href, strong) => `<a class="pill${strong ? ' strong' : ''}" href="${href}">${txt}</a>`;
 const lab = t => `<span class="label">${esc(t)}</span>`;
-const inkBox = (bind, field, cls = '') =>
-  `<div class="inkwrap ${cls}" data-ink="${field}"><textarea class="lined" data-b="${bind}" spellcheck="true"></textarea></div>`;
+const inkBox = (bind, cls = '') =>
+  `<div class="inkwrap ${cls}" data-zone="ink"><textarea class="lined" data-b="${bind}" spellcheck="true"></textarea></div>`;
 const scale = (name, n, l, r) =>
   `<div class="scale" data-scale="${name}"><i>${l}</i><span>${Array.from({ length: n }, (_, i) => `<button type="button" class="circ" data-v="${i + 1}" aria-label="${i + 1} de ${n}"></button>`).join('')}</span><i>${r}</i></div>`;
 const checks = (path, n) => Array.from({ length: n }, (_, i) =>
@@ -145,11 +153,6 @@ function bind(root, key, doc) {
       doc[name] = doc[name] === +b.dataset.v ? 0 : +b.dataset.v;
       paint(); save(key, doc);
     });
-  });
-  root.querySelectorAll('[data-ink]').forEach(el => {
-    const f = el.dataset.ink;
-    if (!Array.isArray(doc[f])) doc[f] = [];
-    inks.push(new InkArea(el, doc[f], () => save(key, doc)));
   });
 }
 
@@ -186,9 +189,9 @@ function viewMonth(d) {
       }
       const pr = day ? (day.prios || []).filter(p => (p.t || '').trim()) : [];
       const done = pr.filter(p => p.d).length;
-      grid += `<a class="dc${inm ? '' : ' out'}${same(dd, t) ? ' today' : ''}${i > 4 ? ' we' : ''}" href="#/dia/${dk}">
+      grid += `<a class="dc${inm ? '' : ' out'}${same(dd, t) ? ' today' : ''}${i > 4 ? ' we' : ''}" href="#/dia/${dk}" data-zone="c${dk}">
         <span class="dn">${dd.getDate()}</span>${sn.slice(0, 3).join('')}${sn.length > 3 ? `<span class="sn more">+${sn.length - 3} más</span>` : ''}
-        <span class="ind">${pr.length ? `<span class="pr${done === pr.length ? ' full' : ''}">${done}/${pr.length}</span>` : ''}${hasText(jr) ? '<i class="dia" title="Diario escrito"></i>' : ''}</span></a>`;
+        <span class="ind">${pr.length ? `<span class="pr${done === pr.length ? ' full' : ''}">${done}/${pr.length}</span>` : ''}${hasInk(day) ? '<i class="pen" title="Escrito a mano">✎</i>' : ''}${hasText(jr) ? '<i class="dia" title="Diario escrito"></i>' : ''}</span></a>`;
     }
   }
   grid += '</div>';
@@ -196,19 +199,20 @@ function viewMonth(d) {
     label: `Mes ${pad(m + 1)} · ${y}`, title: MESES[m], sup: String(y), active: 'Mes',
     prev: [MES3[pm.getMonth()], `#/mes/${KM(pm)}`], next: [MES3[nm.getMonth()], `#/mes/${KM(nm)}`],
     sub: pill('‹ Año ' + y, `#/anio/${y}`),
-  }) + `<section class="month">${grid}</section>
-  <section class="cards3">
+  }) + `<section class="month" data-zone="grid">${grid}</section>
+  <section class="cards3" data-zone="cards">
     <a class="card strong" href="#/habitos/${KM(first)}">${lab('Páginas de ' + MESES[m])}<b>Habit tracker</b><i>→</i></a>
     <a class="card" href="#/reflexion/${KM(first)}">${lab('Páginas de ' + MESES[m])}<b>Reflexión</b><i>→</i></a>
     <a class="card" href="#/diario/${K(ctx)}">${lab('Escribir')}<b>Diario</b><i>→</i></a>
   </section>`;
+  sheet('month:' + KM(first), load('month:' + KM(first), 'month'));
   swipe(app.querySelector('.month'), () => go(`#/mes/${KM(nm)}`), () => go(`#/mes/${KM(pm)}`));
 }
 
 function mini(y, m) {
   const first = new Date(y, m, 1), last = new Date(y, m + 1, 0), start = mon(first), t = today();
   const rows = Math.ceil((wd(first) + last.getDate()) / 7);
-  let h = `<section class="mini"><a class="mini-t" href="#/mes/${y}-${pad(m + 1)}">${MESES[m]}</a><div class="mini-g"><span></span>${DIA1.map(x => `<span class="label">${x}</span>`).join('')}`;
+  let h = `<section class="mini" data-zone="m${m}"><a class="mini-t" href="#/mes/${y}-${pad(m + 1)}">${MESES[m]}</a><div class="mini-g"><span></span>${DIA1.map(x => `<span class="label">${x}</span>`).join('')}`;
   for (let r = 0; r < rows; r++) {
     const wk = addD(start, 7 * r);
     h += `<a class="wn" href="#/semana/${K(wk)}">${isoWeek(wk)[1]}</a>`;
@@ -230,8 +234,9 @@ function viewYear(y) {
     label: `Año · ${y}`, title: String(y), active: 'Año',
     prev: [String(y - 1), `#/anio/${y - 1}`], next: [String(y + 1), `#/anio/${y + 1}`],
   }) + `<section class="year">${Array.from({ length: 12 }, (_, m) => mini(y, m)).join('')}</section>
-  <section class="panel pad"><h3>Intenciones para ${y}</h3>${inkBox('intent', 'ink', 'h-md')}</section>`;
+  <section class="panel pad" data-zone="intent"><h3>Intenciones para ${y}</h3>${inkBox('intent', 'h-md')}</section>`;
   bind(app, key, doc);
+  sheet(key, doc);
 }
 
 function viewWeek(d) {
@@ -247,7 +252,7 @@ function viewWeek(d) {
     const dd = addD(mo, i), day = S.get('day:' + K(dd));
     const items = day ? Object.keys(day.hours || {}).map(Number).sort((a, b) => a - b).filter(h => (day.hours[h] || '').trim()).map(h => `<em>${h}:00</em> ${esc(day.hours[h])}`) : [];
     if (day && (day.allday || '').trim()) items.unshift(esc(day.allday));
-    rows += `<div class="wrow${i > 4 ? ' we' : ''}${same(dd, t) ? ' today' : ''}">
+    rows += `<div class="wrow${i > 4 ? ' we' : ''}${same(dd, t) ? ' today' : ''}" data-zone="d${i}">
       <a class="wdate" href="#/dia/${K(dd)}"><b>${dd.getDate()}</b>${lab(DIA3[i])}</a>
       <div class="wbody">${items.length ? `<div class="wagenda">${items.slice(0, 3).join(' · ')}</div>` : ''}<textarea class="lined" rows="3" data-b="days.${i}"></textarea></div>
     </div>`;
@@ -259,11 +264,12 @@ function viewWeek(d) {
   }) + `<section class="cols">
     <div class="weekrows">${rows}</div>
     <aside class="side">
-      <div class="panel pad strong">${lab('Esta semana')}${checks('tasks', 4)}</div>
+      <div class="panel pad strong" data-zone="tasks">${lab('Esta semana')}${checks('tasks', 4)}</div>
       <a class="card slim" href="#/reflexion/${KM(ctx)}">${lab('Mensual')}<b>Reflexión</b><i>→</i></a>
-      <div class="panel pad grow">${lab('Notas')}${inkBox('notes', 'ink', 'fill')}</div>
+      <div class="panel pad grow" data-zone="notes">${lab('Notas')}${inkBox('notes', 'fill')}</div>
     </aside></section>`;
   bind(app, key, doc);
+  sheet(key, doc);
 }
 
 function weekStrip(d) {
@@ -288,16 +294,17 @@ function viewDay(d) {
     active: 'Día', prev: [f(pd), `#/dia/${K(pd)}`], next: [f(nd), `#/dia/${K(nd)}`],
     sub: `<span class="row">${pill('‹ Semana ' + iw, `#/semana/${K(mon(d))}`)}${pill('Diario de hoy →', `#/diario/${K(d)}`, true)}</span>${weekStrip(d)}`,
   }) + `<section class="cols">
-    <div class="panel pad agenda">
+    <div class="panel pad agenda" data-zone="agenda">
       <div class="ph">${lab('Agenda')}</div>
       <label class="hr all"><span>Todo el día</span><input type="text" data-b="allday"></label>
       ${hours}
     </div>
     <aside class="side">
-      <div class="panel pad strong">${lab('Tres prioridades')}${checks('prios', 3)}</div>
-      <div class="panel pad grow">${lab('Notas')}${inkBox('notes', 'ink', 'fill')}</div>
+      <div class="panel pad strong" data-zone="prios">${lab('Tres prioridades')}${checks('prios', 3)}</div>
+      <div class="panel pad grow" data-zone="notes">${lab('Notas')}${inkBox('notes', 'fill')}</div>
     </aside></section>`;
   bind(app, key, doc);
+  sheet(key, doc);
   swipeDays(d, 'dia');
 }
 
@@ -315,16 +322,17 @@ function viewJournal(d) {
     label: `Diario · Día ${doy(d)} · Semana ${iw} · ${iy}`, title: `${DIAS[wd(d)]} ${d.getDate()}`, sup: `${MESES[d.getMonth()]} ${d.getFullYear()}`,
     active: 'Diario', prev: [f(pd), `#/diario/${K(pd)}`], next: [f(nd), `#/diario/${K(nd)}`],
     sub: `<span class="row">${pill('‹ Volver al día', `#/dia/${K(d)}`)}</span>${weekStrip(d)}`,
-  }) + `<section class="panel pad scales">
+  }) + `<section class="panel pad scales" data-zone="scales">
       <div>${lab('Cómo me siento')}${scale('mood', 5, 'Difícil', 'Bien')}</div>
       <div>${lab('Energía')}${scale('energy', 5, 'Baja', 'Alta')}</div>
     </section>
     <section class="cols even">
-      <div class="panel pad"><h3>Lo mejor del día</h3><textarea class="lined" rows="4" data-b="best"></textarea></div>
-      <div class="panel pad"><h3>Agradezco</h3>${[0, 1, 2].map(i => `<label class="gr"><span class="num">${pad(i + 1)}</span><input type="text" data-b="grat.${i}"></label>`).join('')}</div>
+      <div class="panel pad" data-zone="best"><h3>Lo mejor del día</h3><textarea class="lined" rows="4" data-b="best"></textarea></div>
+      <div class="panel pad" data-zone="grat"><h3>Agradezco</h3>${[0, 1, 2].map(i => `<label class="gr"><span class="num">${pad(i + 1)}</span><input type="text" data-b="grat.${i}"></label>`).join('')}</div>
     </section>
-    <section class="panel pad strong diary"><h3 class="it">Querido diario,</h3>${inkBox('text', 'ink', 'h-lg')}</section>`;
+    <section class="panel pad strong diary" data-zone="diary"><h3 class="it">Querido diario,</h3>${inkBox('text', 'h-lg')}</section>`;
   bind(app, key, doc);
+  sheet(key, doc);
   swipeDays(d, 'diario');
 }
 
@@ -352,7 +360,7 @@ function viewHabits(y, m) {
       }
     });
     const total = doc.names.length;
-    return `<div class="htable" style="--days:${nd}">${head}${body}</div>
+    return `<div class="htable" style="--days:${nd}" data-zone="table">${head}${body}</div>
       <div class="hfoot">${total < 15 ? '<button type="button" class="pill" id="addHabit">+ Añadir hábito</button>' : ''}<span class="label">Toca un círculo para marcarlo · fines de semana en tono</span></div>`;
   };
   app.innerHTML = header({
@@ -364,9 +372,11 @@ function viewHabits(y, m) {
   const paint = () => {
     host.innerHTML = render();
     bind(host, key, doc);
+    applyPenFields(); refreshSheet();
     const add = host.querySelector('#addHabit');
     if (add) add.onclick = () => { doc.names.push(''); save(key, doc); paint(); host.querySelectorAll('.hname input')[doc.names.length - 1].focus(); };
   };
+  sheet(key, doc);
   host.addEventListener('click', e => {
     const b = e.target.closest('.hcell'); if (!b) return;
     const k = b.dataset.h;
@@ -385,14 +395,15 @@ function viewReflect(y, m) {
     label: `Complemento · ${MESES[m]} ${y}`, title: 'Reflexión', sup: MESES[m], active: 'Mes',
     prev: [MES3[pm.getMonth()], `#/reflexion/${KM(pm)}`], next: [MES3[nm.getMonth()], `#/reflexion/${KM(nm)}`],
     sub: pill('‹ Volver a ' + MESES[m], `#/mes/${KM(first)}`),
-  }) + `<section class="panel pad">${lab('Ánimo en ' + MESES[m])}${scale('mood', 7, 'Difícil', 'Bien')}</section>
+  }) + `<section class="panel pad" data-zone="mood">${lab('Ánimo en ' + MESES[m])}${scale('mood', 7, 'Difícil', 'Bien')}</section>
   <section class="grid2">
-    <div class="panel pad"><h3>Lo que fue bien en ${MESES[m].toLowerCase()}</h3><textarea class="lined" rows="8" data-b="good"></textarea></div>
-    <div class="panel pad"><h3>Lo que me retó</h3><textarea class="lined" rows="8" data-b="hard"></textarea></div>
-    <div class="panel pad"><h3>Agradezco</h3><textarea class="lined" rows="8" data-b="grat"></textarea></div>
-    <div class="panel pad strong"><h3>En ${MESES[nm.getMonth()].toLowerCase()} voy a…</h3><textarea class="lined" rows="8" data-b="next"></textarea></div>
+    <div class="panel pad" data-zone="good"><h3>Lo que fue bien en ${MESES[m].toLowerCase()}</h3><textarea class="lined" rows="8" data-b="good"></textarea></div>
+    <div class="panel pad" data-zone="hard"><h3>Lo que me retó</h3><textarea class="lined" rows="8" data-b="hard"></textarea></div>
+    <div class="panel pad" data-zone="grat"><h3>Agradezco</h3><textarea class="lined" rows="8" data-b="grat"></textarea></div>
+    <div class="panel pad strong" data-zone="next"><h3>En ${MESES[nm.getMonth()].toLowerCase()} voy a…</h3><textarea class="lined" rows="8" data-b="next"></textarea></div>
   </section>`;
   bind(app, key, doc);
+  sheet(key, doc);
 }
 
 function viewNotes() {
@@ -402,7 +413,7 @@ function viewNotes() {
     (notes.length ? `<section class="notes">${notes.map(r => {
       const n = r.data || {}, dt = new Date(r.updated_at);
       return `<a class="card note" href="#/nota/${r.key.slice(5)}">${lab(`${dt.getDate()} ${MES3[dt.getMonth()]} ${dt.getFullYear()}`)}
-        <b>${esc(n.title || 'Sin título')}</b><p>${esc((n.text || '').slice(0, 140)) || ((n.ink || []).length ? '<em>Nota escrita a mano</em>' : '')}</p></a>`;
+        <b>${esc(n.title || 'Sin título')}</b><p>${esc((n.text || '').slice(0, 140)) || (hasInk(n) ? '<em>Nota escrita a mano</em>' : '')}</p></a>`;
     }).join('')}</section>`
       : `<section class="empty panel pad"><h3 class="it">Aún no tienes notas.</h3><p>Crea la primera con «+ Nueva nota». Puedes escribir con el teclado o a mano con el Apple Pencil.</p></section>`);
   document.getElementById('newNote').onclick = () => {
@@ -418,8 +429,9 @@ function viewNote(id) {
   const doc = load(key, 'note');
   app.innerHTML = header({ label: 'Nota', title: 'Nota', active: 'Notas',
     sub: `<span class="row">${pill('‹ Todas las notas', '#/notas')}</span><button class="pill danger" id="delNote" type="button">Eliminar nota</button>` }) +
-    `<section class="panel pad strong notepage"><input class="ntitle" type="text" data-b="title" placeholder="Título">${inkBox('text', 'ink', 'h-xl')}</section>`;
+    `<section class="panel pad strong notepage" data-zone="note"><input class="ntitle" type="text" data-b="title" placeholder="Título">${inkBox('text', 'h-xl')}</section>`;
   bind(app, key, doc);
+  sheet(key, doc);
   document.getElementById('delNote').onclick = () => {
     if (confirm('¿Eliminar esta nota? Se borrará también en tus otros dispositivos.')) { pending.delete(key); S.remove(key); go('#/notas'); }
   };
@@ -455,8 +467,9 @@ function viewSettings() {
     <div class="panel pad"><h3>Instalar en el iPad</h3>
       <p>Abre esta página en Safari, toca <b>Compartir</b> y elige <b>Añadir a pantalla de inicio</b>. Se abrirá a pantalla completa y funciona sin conexión.</p></div>
     <div class="panel pad"><h3>Escribir con el Apple Pencil</h3>
-      <p><b>✎ Lápiz</b>: escribe a mano en las notas, el diario y la semana; con el dedo sigues desplazando la página.<br>
-      <b>Aa Teclado</b>: escribe en los campos; con el Pencil puedes usar la escritura a mano de iPadOS (Escribir a mano), que lo convierte en texto.</p></div>
+      <p><b>✎ Lápiz</b>: el Pencil escribe en cualquier parte de la agenda. Con el dedo desplazas, abres páginas y tocas un campo para escribir con el teclado. Un toque rápido del Pencil sobre una casilla, un círculo o un botón lo pulsa.<br>
+      <b>Borrador</b>: toca la pantalla con <b>dos dedos</b> a la vez para cambiar entre lápiz y borrador (Safari no permite usar el doble toque del Pencil en una web).<br>
+      <b>Aa Teclado</b>: el Pencil vuelve a funcionar como un dedo y puedes usar «Escribir a mano» de iPadOS, que convierte tu letra en texto.</p></div>
   </section>`;
   const form = document.getElementById('auth');
   if (form) form.addEventListener('submit', async e => {
@@ -493,7 +506,7 @@ function viewSettings() {
 function go(h) { if (location.hash === h) route(); else location.hash = h; }
 function route() {
   flush();
-  inks.forEach(i => i.destroy()); inks = [];
+  unmountSheet();
   const [v, a] = location.hash.replace(/^#\/?/, '').split('/');
   try {
     switch (v) {
@@ -513,22 +526,25 @@ function route() {
     console.error(e);
     app.innerHTML = `<section class="panel pad"><h3>Algo salió mal</h3><p>${esc(e.message)}</p><a class="pill" href="#/">Volver al calendario</a></section>`;
   }
+  applyPenFields();
   const mb = document.getElementById('modeBtn');
-  if (mb) mb.onclick = () => setPen(!document.body.classList.contains('pen-mode'));
+  if (mb) mb.onclick = () => setPen(!document.body.classList.contains('pen-mode'), true);
   app.classList.remove('enter'); void app.offsetWidth; app.classList.add('enter');
   window.scrollTo(0, 0);
 }
 
 const editing = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA)$/.test(a.tagName); };
-S.onRemote(() => { if (editing()) deferredRender = true; else route(); });
-document.addEventListener('focusout', () => setTimeout(() => { if (deferredRender && !editing()) { deferredRender = false; route(); } }, 300));
+S.onRemote(() => { if (editing() || isDrawing()) deferredRender = true; else route(); });
+const catchUp = () => setTimeout(() => { if (deferredRender && !editing() && !isDrawing()) { deferredRender = false; route(); } }, 300);
+document.addEventListener('focusout', catchUp);
+document.addEventListener('pointerup', catchUp);
 S.onStatus(st => document.querySelectorAll('.syncdot').forEach(el => { el.className = 'syncdot s-' + st.status; }));
 addEventListener('hashchange', route);
 addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
 
-initToolbar(document.getElementById('inkbar'), () => setPen(false));
-setPen(localStorage.getItem('agenda.pen') === '1');
+initToolbar(document.getElementById('inkbar'), () => setPen(false, true));
+setPen((localStorage.getItem('agenda.pen2') ?? '1') === '1');
 await S.init();
 recoverPending();
 route();

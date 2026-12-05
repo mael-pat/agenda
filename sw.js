@@ -1,5 +1,5 @@
 // Service worker: la app funciona sin conexión. Los datos viven en IndexedDB.
-const V = 'agenda-v1';
+const V = 'agenda-v2';
 const SHELL = ['./', './index.html', './css/app.css', './js/app.js', './js/store.js', './js/ink.js', './js/config.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
